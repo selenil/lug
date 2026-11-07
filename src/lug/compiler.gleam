@@ -84,6 +84,13 @@ pub type Instruction {
   // if the value in `condition` is falsy (either `false` or `nil`), execute the `else_` instructions,
   // otherwise execute the `then` instructions
   Test(condition: Int, then: List(Instruction), else_: List(Instruction))
+  TestSet(
+    destination: Int,
+    condition: Int,
+    with: Bool,
+    other_register: Int,
+    other_instructions: List(Instruction),
+  )
   // Creates a `name` label
   Label(name: String)
   // Go to the code at label `to`
@@ -139,10 +146,6 @@ pub type Instruction {
   Unm(destination: Int, value: Int)
 
   // boolean instructions
-  // Performs a boolean AND between `left` and `right` and saves the result in `destination`
-  And(destination: Int, left: Int, right: Int)
-  // Performs a boolean OR between `left` and `right` and saves the result in `destination`
-  Or(destination: Int, left: Int, right: Int)
   // Performs a boolean NOT on `source` and saves the result in `destination`
   Not(destination: Int, source: Int)
 
@@ -1760,37 +1763,92 @@ fn binary_operation(
 ) -> #(Context, List(Instruction)) {
   let #(context, lhs_register, lhs_instructions) = expression(lhs, context)
   let #(context, rhs_register, rhs_instructions) = expression(rhs, context)
-
-  let operation_instruction = case operator {
-    parser.Add -> Add(destination, lhs_register, rhs_register)
-    parser.Sub -> Sub(destination, lhs_register, rhs_register)
-    parser.Mult -> Mul(destination, lhs_register, rhs_register)
-    parser.Div -> Div(destination, lhs_register, rhs_register)
-    parser.FloorDiv -> FloorDiv(destination, lhs_register, rhs_register)
-    parser.Pow -> Pow(destination, lhs_register, rhs_register)
-    parser.Mod -> Mod(destination, lhs_register, rhs_register)
-    parser.Eq -> Eq(destination, lhs_register, rhs_register)
-    parser.NotEq -> NotEq(destination, lhs_register, rhs_register)
-    parser.Gt -> Gt(destination, lhs_register, rhs_register)
-    parser.GtEq -> GtEq(destination, lhs_register, rhs_register)
-    parser.Lt -> Lt(destination, lhs_register, rhs_register)
-    parser.LtEq -> LtEq(destination, lhs_register, rhs_register)
-    parser.BitwiseAnd -> BwAnd(destination, lhs_register, rhs_register)
-    parser.BitwiseOr -> BwOr(destination, lhs_register, rhs_register)
-    parser.BitwiseXor -> BwXor(destination, lhs_register, rhs_register)
-    parser.BitwiseShiftLeft ->
-      ShiftLeft(destination, lhs_register, rhs_register)
-    parser.BitwiseShiftRight ->
-      ShiftRight(destination, lhs_register, rhs_register)
-    parser.BooleanAnd -> And(destination, lhs_register, rhs_register)
-    parser.BooleanOr -> Or(destination, lhs_register, rhs_register)
-    parser.Concat -> Concat(destination, lhs_register, rhs_register)
+  let generated = case operator {
+    parser.Add -> [
+      Add(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Sub -> [
+      Sub(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Mult -> [
+      Mul(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Div -> [
+      Div(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.FloorDiv -> [
+      FloorDiv(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Pow -> [
+      Pow(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Mod -> [
+      Mod(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Eq -> [
+      Eq(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.NotEq -> [
+      NotEq(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Gt -> [
+      Gt(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.GtEq -> [
+      GtEq(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Lt -> [
+      Lt(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.LtEq -> [
+      LtEq(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BitwiseAnd -> [
+      BwAnd(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BitwiseOr -> [
+      BwOr(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BitwiseXor -> [
+      BwXor(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BitwiseShiftLeft -> [
+      ShiftLeft(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BitwiseShiftRight -> [
+      ShiftRight(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Concat -> [
+      Concat(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BooleanAnd -> [
+      TestSet(destination, lhs_register, False, rhs_register, rhs_instructions),
+      ..lhs_instructions
+    ]
+    parser.BooleanOr -> [
+      TestSet(destination, lhs_register, True, rhs_register, rhs_instructions),
+      ..lhs_instructions
+    ]
   }
-
-  let generated = [
-    operation_instruction,
-    ..list.append(rhs_instructions, lhs_instructions)
-  ]
 
   #(context, generated)
 }
@@ -2035,6 +2093,33 @@ fn instruction_to_string(
           )
         }
       }
+    }
+    TestSet(destination, condition, with, r_register, r_body) -> {
+      let keyword = case with {
+        True -> "or"
+        False -> "and"
+      }
+
+      #(
+        "MOVE from: ("
+          <> int.to_string(condition)
+          <> " "
+          <> keyword
+          <> " "
+          <> int.to_string(r_register)
+          <> ") with \n"
+          <> list.fold(r_body, "", fn(acc, instruction) {
+          let #(instruction, _) =
+            instruction_to_string(instruction, identation + 1)
+
+          acc <> string.repeat("    ", identation + 1) <> instruction <> "\n"
+        })
+          <> string.repeat("    ", identation)
+          <> "to: "
+          <> int.to_string(destination)
+          <> " end",
+        identation,
+      )
     }
     Label(label) -> #(label <> ":", identation)
     Goto(label) -> #("GOTO " <> "to: " <> label, identation)
@@ -2325,30 +2410,6 @@ fn instruction_to_string(
     )
     ShiftRight(destination, lhs, rhs) -> #(
       "SHIFTRIGHT "
-        <> "to: "
-        <> int.to_string(destination)
-        <> ", "
-        <> "left: "
-        <> int.to_string(lhs)
-        <> ", "
-        <> "right: "
-        <> int.to_string(rhs),
-      identation,
-    )
-    And(destination, lhs, rhs) -> #(
-      "AND "
-        <> "to: "
-        <> int.to_string(destination)
-        <> ", "
-        <> "left: "
-        <> int.to_string(lhs)
-        <> ", "
-        <> "right: "
-        <> int.to_string(rhs),
-      identation,
-    )
-    Or(destination, lhs, rhs) -> #(
-      "OR "
         <> "to: "
         <> int.to_string(destination)
         <> ", "

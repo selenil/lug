@@ -8,7 +8,8 @@ return x and y
 
 function main(...) --from line 1 to line 1
     GETGLOBAL to: 2, name: x
-    GETGLOBAL to: 3, name: y
-    AND to: 1, left: 2, right: 3
+    MOVE from: (2 and 3) with 
+        GETGLOBAL to: 3, name: y
+    to: 1 end
     RETURN starting: 1, count: 1
 end
