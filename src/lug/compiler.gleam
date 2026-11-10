@@ -1841,11 +1841,23 @@ fn binary_operation(
       ..list.append(rhs_instructions, lhs_instructions)
     ]
     parser.BooleanAnd -> [
-      TestSet(destination, lhs_register, False, rhs_register, rhs_instructions),
+      TestSet(
+        destination,
+        lhs_register,
+        False,
+        rhs_register,
+        list.reverse(rhs_instructions),
+      ),
       ..lhs_instructions
     ]
     parser.BooleanOr -> [
-      TestSet(destination, lhs_register, True, rhs_register, rhs_instructions),
+      TestSet(
+        destination,
+        lhs_register,
+        True,
+        rhs_register,
+        list.reverse(rhs_instructions),
+      ),
       ..lhs_instructions
     ]
   }
