@@ -8,8 +8,11 @@ return x and y
 
 function main(...) --from line 1 to line 1
     GETGLOBAL to: 2, name: x
-    MOVE from: (2 and 3) with 
+    if has_falsy: 2 then
+        MOVE to: 1, from: 2
+    else
         GETGLOBAL to: 3, name: y
-    to: 1 end
+        MOVE to: 1, from: 3
+    end
     RETURN starting: 1, count: 1
 end

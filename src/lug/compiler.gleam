@@ -83,13 +83,11 @@ pub type Instruction {
   // branching instructions
   // if the value in `condition` is falsy (either `false` or `nil`), execute the `else_` instructions,
   // otherwise execute the `then` instructions
-  Test(condition: Int, then: List(Instruction), else_: List(Instruction))
-  TestSet(
-    destination: Int,
+  Test(
     condition: Int,
     with: Bool,
-    other_register: Int,
-    other_instructions: List(Instruction),
+    then: List(Instruction),
+    else_: List(Instruction),
   )
   // Creates a `name` label
   Label(name: String)
@@ -763,7 +761,7 @@ fn if_(
       let #(context, else_instructions) = else_if(else_if_list, else_, context)
 
       #(context, [
-        Test(condition_reg, then_instructions, else_instructions),
+        Test(condition_reg, True, then_instructions, else_instructions),
         ..condition_instructions
       ])
     }
@@ -790,6 +788,7 @@ fn else_if(
         list.reverse([
           Test(
             condition_register,
+            True,
             else_if_block_instructions,
             else_instructions,
           ),
@@ -1841,22 +1840,20 @@ fn binary_operation(
       ..list.append(rhs_instructions, lhs_instructions)
     ]
     parser.BooleanAnd -> [
-      TestSet(
-        destination,
+      Test(
         lhs_register,
         False,
-        rhs_register,
-        list.reverse(rhs_instructions),
+        [Move(destination, lhs_register)],
+        list.reverse([Move(destination, rhs_register), ..rhs_instructions]),
       ),
       ..lhs_instructions
     ]
     parser.BooleanOr -> [
-      TestSet(
-        destination,
+      Test(
         lhs_register,
         True,
-        rhs_register,
-        list.reverse(rhs_instructions),
+        [Move(destination, lhs_register)],
+        list.reverse([Move(destination, rhs_register), ..rhs_instructions]),
       ),
       ..lhs_instructions
     ]
@@ -2070,10 +2067,15 @@ fn instruction_to_string(
         <> int.to_string(prototype),
       identation,
     )
-
-    Test(condition, then, else_) -> {
+    Test(condition, with, then, else_) -> {
+      let has = case with {
+        True -> "truthy"
+        False -> "falsy"
+      }
       let base =
-        "if has_truthy: "
+        "if has_"
+        <> has
+        <> ": "
         <> int.to_string(condition)
         <> " then\n"
         <> list.fold(then, "", fn(acc, instruction) {
@@ -2105,33 +2107,6 @@ fn instruction_to_string(
           )
         }
       }
-    }
-    TestSet(destination, condition, with, r_register, r_body) -> {
-      let keyword = case with {
-        True -> "or"
-        False -> "and"
-      }
-
-      #(
-        "MOVE from: ("
-          <> int.to_string(condition)
-          <> " "
-          <> keyword
-          <> " "
-          <> int.to_string(r_register)
-          <> ") with \n"
-          <> list.fold(r_body, "", fn(acc, instruction) {
-          let #(instruction, _) =
-            instruction_to_string(instruction, identation + 1)
-
-          acc <> string.repeat("    ", identation + 1) <> instruction <> "\n"
-        })
-          <> string.repeat("    ", identation)
-          <> "to: "
-          <> int.to_string(destination)
-          <> " end",
-        identation,
-      )
     }
     Label(label) -> #(label <> ":", identation)
     Goto(label) -> #("GOTO " <> "to: " <> label, identation)
