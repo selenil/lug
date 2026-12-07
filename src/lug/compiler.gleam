@@ -83,7 +83,12 @@ pub type Instruction {
   // branching instructions
   // if the value in `condition` is falsy (either `false` or `nil`), execute the `else_` instructions,
   // otherwise execute the `then` instructions
-  Test(condition: Int, then: List(Instruction), else_: List(Instruction))
+  Test(
+    condition: Int,
+    with: Bool,
+    then: List(Instruction),
+    else_: List(Instruction),
+  )
   // Creates a `name` label
   Label(name: String)
   // Go to the code at label `to`
@@ -101,10 +106,13 @@ pub type Instruction {
     eval_condition_before_block: Bool,
     body: List(Instruction),
   )
-  // Checks if `left` is lesser than or equal to `right` if `by` is positive,
-  // otherwise checks if `left` is greater than or equal to `right`.
-  // The result is then saved into `destination`.
-  ForTest(destination: Int, left: Int, right: Int, by: Int)
+  ForLoop(
+    identifier: Int,
+    condition: Int,
+    limit: Int,
+    step: Int,
+    body: List(Instruction),
+  )
   // Performs a generic for loop (a "for in"), by keeping four values in consecutive registers
   // from `start` to `start + 3`, plus `count` values in consecutive registers from `start + 4`
   // to `start + count + 3`, then executing `body` in each iteration of the loop.
@@ -139,10 +147,6 @@ pub type Instruction {
   Unm(destination: Int, value: Int)
 
   // boolean instructions
-  // Performs a boolean AND between `left` and `right` and saves the result in `destination`
-  And(destination: Int, left: Int, right: Int)
-  // Performs a boolean OR between `left` and `right` and saves the result in `destination`
-  Or(destination: Int, left: Int, right: Int)
   // Performs a boolean NOT on `source` and saves the result in `destination`
   Not(destination: Int, source: Int)
 
@@ -550,7 +554,8 @@ fn assignment(
           case final {
             option.Some(parser.Vararg(_)) -> {
               let vararg_destination = context.next_register
-              let context = advance(context)
+              let context =
+                Context(..context, next_register: vararg_destination + diff)
               let generated = [Vararg(vararg_destination, diff), ..generated]
               let #(context, generated) =
                 list.index_fold(
@@ -570,7 +575,8 @@ fn assignment(
             }
             option.Some(parser.Call(_, name, args)) -> {
               let call_destination = context.next_register
-              let context = advance(context)
+              let context =
+                Context(..context, next_register: call_destination + diff)
               let #(context, call_instructions) =
                 call(name, args, call_destination, context)
               let call_instructions = case call_instructions {
@@ -760,7 +766,7 @@ fn if_(
       let #(context, else_instructions) = else_if(else_if_list, else_, context)
 
       #(context, [
-        Test(condition_reg, then_instructions, else_instructions),
+        Test(condition_reg, True, then_instructions, else_instructions),
         ..condition_instructions
       ])
     }
@@ -787,6 +793,7 @@ fn else_if(
         list.reverse([
           Test(
             condition_register,
+            True,
             else_if_block_instructions,
             else_instructions,
           ),
@@ -824,15 +831,6 @@ fn for(
     ])
   }
 
-  let condition_instruction = [
-    ForTest(
-      condition_register,
-      identifier_register,
-      limit_register,
-      step_register,
-    ),
-  ]
-
   let #(context, body) = {
     use context <- enter_block(context)
     insert_variable_in_scope(
@@ -853,7 +851,13 @@ fn for(
 
   let generated =
     [
-      Loop(condition_register, condition_instruction, True, body),
+      ForLoop(
+        identifier_register,
+        condition_register,
+        limit_register,
+        step_register,
+        body,
+      ),
       ..step_instructions
     ]
     |> list.append(limit_instructions)
@@ -869,7 +873,8 @@ fn for_in(
   context: Context,
 ) -> #(Context, List(Instruction)) {
   let start = context.next_register
-  let context = Context(..context, next_register: start + 4)
+  let names_count = list.length(names)
+  let context = Context(..context, next_register: start + 4 + names_count)
 
   let #(final, iterators) = case list.reverse(in) {
     [parser.Vararg(_) as final, ..rest] -> #(
@@ -909,11 +914,11 @@ fn for_in(
     })
 
   let iterators_instructions = list.reverse(iterators_instructions)
+  let iterators_count = list.length(iterators)
 
+  let diff = 4 - iterators_count
   let #(context, generated) = case final {
     option.Some(parser.Vararg(_)) -> {
-      let iterators_count = list.length(iterators)
-      let diff = 4 - iterators_count
       let generated = [
         Vararg(start + iterators_count, diff),
         ..iterators_instructions
@@ -922,10 +927,8 @@ fn for_in(
       #(context, generated)
     }
     option.Some(parser.Call(_, name, args)) -> {
-      let iterators_count = list.length(iterators)
-      let diff = 4 - iterators_count
       let #(context, call_instructions) =
-        call(name, args, start + diff, context)
+        call(name, args, start + iterators_count, context)
 
       let call_instructions =
         case call_instructions {
@@ -937,10 +940,7 @@ fn for_in(
 
       #(context, call_instructions)
     }
-    _ -> {
-      let iterators_count = list.length(iterators)
-      let diff = 4 - iterators_count
-
+    _ ->
       case diff {
         0 -> #(context, iterators_instructions)
         diff -> {
@@ -954,27 +954,22 @@ fn for_in(
           #(context, list.append(nils, iterators_instructions))
         }
       }
-    }
   }
 
   let #(context, body) = {
     use context <- enter_block(context)
-    list.fold(names, context, fn(context, name) {
+    list.index_fold(names, context, fn(context, name, i) {
       insert_variable_in_scope(
         context,
         context.next_scope - 1,
         name,
-        Local(context.next_register),
+        Local(start + 4 + i),
       )
-      |> advance
     })
     |> do_block(body.statements, _, [])
   }
 
-  let names_count = list.length(names)
-
   let generated = [TForLoop(start, names_count, body), ..generated]
-
   #(context, generated)
 }
 
@@ -1176,7 +1171,10 @@ fn return(
   context: Context,
 ) -> #(Context, List(Instruction)) {
   case values {
-    [] -> #(context, [Return(0, 0)])
+    [] -> #(context, [
+      Return(context.next_register, 1),
+      LoadConstant(context.next_register, Nil),
+    ])
     [parser.Vararg(_)] -> #(context, [
       Return(context.next_register, -1),
       Vararg(context.next_register, -1),
@@ -1213,20 +1211,27 @@ fn return(
       let result_count = list.length(values)
 
       let start = context.next_register
+      let context = Context(..context, next_register: start + result_count)
       let #(context, generated) =
         list.index_fold(values, #(context, []), fn(acc, value, i) {
           let #(context, instructions) = acc
           let target_register = start + i
 
-          let #(context, value_register, value_instructions) =
-            expression(value, context)
-
-          let generated = case target_register == value_register {
-            True -> value_instructions
-            False -> [
-              Move(target_register, value_register),
-              ..value_instructions
-            ]
+          // for calls and varargs expressions in the middle,
+          // use just one result/value from them
+          let #(context, generated) = case value {
+            parser.Vararg(_) -> #(context, [
+              Vararg(target_register, 1),
+            ])
+            parser.Call(_, name, args) ->
+              case call(name, args, target_register, context) {
+                #(context, [Call(_, _, _) as call, ..rest]) -> #(context, [
+                  Call(..call, result_count: 1),
+                  ..rest
+                ])
+                other -> other
+              }
+            _ -> expression_to(value, target_register, context)
           }
 
           #(context, list.append(generated, instructions))
@@ -1465,7 +1470,8 @@ fn closure(
         }
       })
 
-    do_block(body.statements, context, [])
+    scan_local_variables(context, body)
+    |> do_block(body.statements, _, [])
     |> pair.map_second(fn(body) {
       case has_vararg {
         True -> [VarargPrep(arg_count), ..body]
@@ -1534,19 +1540,18 @@ fn call(
     )
     _ -> #(option.None, args)
   }
-  let args_count = list.length(args)
 
-  let context =
-    Context(..context, next_register: context.next_register + args_count)
+  let args_count = list.length(args)
+  let end = destination + args_count + 1
+  let context = case context.next_register >= end {
+    True -> context
+    False -> Context(..context, next_register: end)
+  }
   let #(context, args_instructions) = arguments(args, destination + 1, context)
   case final {
     option.Some(parser.Vararg(_)) -> {
       let generated =
-        [
-          Call(destination, -1, -1),
-          Vararg(destination + args_count + 1, -1),
-          ..args_instructions
-        ]
+        [Call(destination, -1, -1), Vararg(end, -1), ..args_instructions]
         |> list.append(function_instructions)
 
       #(advance(context), generated)
@@ -1760,37 +1765,102 @@ fn binary_operation(
 ) -> #(Context, List(Instruction)) {
   let #(context, lhs_register, lhs_instructions) = expression(lhs, context)
   let #(context, rhs_register, rhs_instructions) = expression(rhs, context)
-
-  let operation_instruction = case operator {
-    parser.Add -> Add(destination, lhs_register, rhs_register)
-    parser.Sub -> Sub(destination, lhs_register, rhs_register)
-    parser.Mult -> Mul(destination, lhs_register, rhs_register)
-    parser.Div -> Div(destination, lhs_register, rhs_register)
-    parser.FloorDiv -> FloorDiv(destination, lhs_register, rhs_register)
-    parser.Pow -> Pow(destination, lhs_register, rhs_register)
-    parser.Mod -> Mod(destination, lhs_register, rhs_register)
-    parser.Eq -> Eq(destination, lhs_register, rhs_register)
-    parser.NotEq -> NotEq(destination, lhs_register, rhs_register)
-    parser.Gt -> Gt(destination, lhs_register, rhs_register)
-    parser.GtEq -> GtEq(destination, lhs_register, rhs_register)
-    parser.Lt -> Lt(destination, lhs_register, rhs_register)
-    parser.LtEq -> LtEq(destination, lhs_register, rhs_register)
-    parser.BitwiseAnd -> BwAnd(destination, lhs_register, rhs_register)
-    parser.BitwiseOr -> BwOr(destination, lhs_register, rhs_register)
-    parser.BitwiseXor -> BwXor(destination, lhs_register, rhs_register)
-    parser.BitwiseShiftLeft ->
-      ShiftLeft(destination, lhs_register, rhs_register)
-    parser.BitwiseShiftRight ->
-      ShiftRight(destination, lhs_register, rhs_register)
-    parser.BooleanAnd -> And(destination, lhs_register, rhs_register)
-    parser.BooleanOr -> Or(destination, lhs_register, rhs_register)
-    parser.Concat -> Concat(destination, lhs_register, rhs_register)
+  let generated = case operator {
+    parser.Add -> [
+      Add(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Sub -> [
+      Sub(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Mult -> [
+      Mul(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Div -> [
+      Div(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.FloorDiv -> [
+      FloorDiv(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Pow -> [
+      Pow(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Mod -> [
+      Mod(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Eq -> [
+      Eq(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.NotEq -> [
+      NotEq(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Gt -> [
+      Gt(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.GtEq -> [
+      GtEq(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Lt -> [
+      Lt(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.LtEq -> [
+      LtEq(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BitwiseAnd -> [
+      BwAnd(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BitwiseOr -> [
+      BwOr(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BitwiseXor -> [
+      BwXor(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BitwiseShiftLeft -> [
+      ShiftLeft(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BitwiseShiftRight -> [
+      ShiftRight(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.Concat -> [
+      Concat(destination, lhs_register, rhs_register),
+      ..list.append(rhs_instructions, lhs_instructions)
+    ]
+    parser.BooleanAnd -> [
+      Test(
+        lhs_register,
+        False,
+        [Move(destination, lhs_register)],
+        list.reverse([Move(destination, rhs_register), ..rhs_instructions]),
+      ),
+      ..lhs_instructions
+    ]
+    parser.BooleanOr -> [
+      Test(
+        lhs_register,
+        True,
+        [Move(destination, lhs_register)],
+        list.reverse([Move(destination, rhs_register), ..rhs_instructions]),
+      ),
+      ..lhs_instructions
+    ]
   }
-
-  let generated = [
-    operation_instruction,
-    ..list.append(rhs_instructions, lhs_instructions)
-  ]
 
   #(context, generated)
 }
@@ -2000,10 +2070,15 @@ fn instruction_to_string(
         <> int.to_string(prototype),
       identation,
     )
-
-    Test(condition, then, else_) -> {
+    Test(condition, with, then, else_) -> {
+      let has = case with {
+        True -> "truthy"
+        False -> "falsy"
+      }
       let base =
-        "if has_truthy: "
+        "if has_"
+        <> has
+        <> ": "
         <> int.to_string(condition)
         <> " then\n"
         <> list.fold(then, "", fn(acc, instruction) {
@@ -2066,6 +2141,29 @@ fn instruction_to_string(
           <> string.repeat("    ", identation)
           <> "until has_truthy: "
           <> int.to_string(condition),
+        identation,
+      )
+    }
+    ForLoop(identifier, _condition, limit, step, body) -> {
+      let body =
+        list.fold(body, "", fn(acc, instruction) {
+          let #(instruction, _) =
+            instruction_to_string(instruction, identation + 1)
+
+          acc <> string.repeat("    ", identation + 1) <> instruction <> "\n"
+        })
+
+      #(
+        "for id: "
+          <> int.to_string(identifier)
+          <> ", limit: "
+          <> int.to_string(limit)
+          <> ", step: "
+          <> int.to_string(step)
+          <> " do\n"
+          <> body
+          <> string.repeat("    ", identation)
+          <> "end",
         identation,
       )
     }
@@ -2251,21 +2349,6 @@ fn instruction_to_string(
         <> int.to_string(rhs),
       identation,
     )
-    ForTest(destination, lhs, rhs, by) -> #(
-      "FORTEST "
-        <> "to: "
-        <> int.to_string(destination)
-        <> ", "
-        <> "left: "
-        <> int.to_string(lhs)
-        <> ", "
-        <> "right: "
-        <> int.to_string(rhs)
-        <> ", "
-        <> "by: "
-        <> int.to_string(by),
-      identation,
-    )
     BwAnd(destination, lhs, rhs) -> #(
       "BWAND "
         <> "to: "
@@ -2325,30 +2408,6 @@ fn instruction_to_string(
     )
     ShiftRight(destination, lhs, rhs) -> #(
       "SHIFTRIGHT "
-        <> "to: "
-        <> int.to_string(destination)
-        <> ", "
-        <> "left: "
-        <> int.to_string(lhs)
-        <> ", "
-        <> "right: "
-        <> int.to_string(rhs),
-      identation,
-    )
-    And(destination, lhs, rhs) -> #(
-      "AND "
-        <> "to: "
-        <> int.to_string(destination)
-        <> ", "
-        <> "left: "
-        <> int.to_string(lhs)
-        <> ", "
-        <> "right: "
-        <> int.to_string(rhs),
-      identation,
-    )
-    Or(destination, lhs, rhs) -> #(
-      "OR "
         <> "to: "
         <> int.to_string(destination)
         <> ", "
