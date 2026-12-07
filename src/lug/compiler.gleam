@@ -106,10 +106,13 @@ pub type Instruction {
     eval_condition_before_block: Bool,
     body: List(Instruction),
   )
-  // Checks if `left` is lesser than or equal to `right` if `by` is positive,
-  // otherwise checks if `left` is greater than or equal to `right`.
-  // The result is then saved into `destination`.
-  ForTest(destination: Int, left: Int, right: Int, by: Int)
+  ForLoop(
+    identifier: Int,
+    condition: Int,
+    limit: Int,
+    step: Int,
+    body: List(Instruction),
+  )
   // Performs a generic for loop (a "for in"), by keeping four values in consecutive registers
   // from `start` to `start + 3`, plus `count` values in consecutive registers from `start + 4`
   // to `start + count + 3`, then executing `body` in each iteration of the loop.
@@ -826,15 +829,6 @@ fn for(
     ])
   }
 
-  let condition_instruction = [
-    ForTest(
-      condition_register,
-      identifier_register,
-      limit_register,
-      step_register,
-    ),
-  ]
-
   let #(context, body) = {
     use context <- enter_block(context)
     insert_variable_in_scope(
@@ -855,7 +849,13 @@ fn for(
 
   let generated =
     [
-      Loop(condition_register, condition_instruction, True, body),
+      ForLoop(
+        identifier_register,
+        condition_register,
+        limit_register,
+        step_register,
+        body,
+      ),
       ..step_instructions
     ]
     |> list.append(limit_instructions)
@@ -871,7 +871,8 @@ fn for_in(
   context: Context,
 ) -> #(Context, List(Instruction)) {
   let start = context.next_register
-  let context = Context(..context, next_register: start + 4)
+  let names_count = list.length(names)
+  let context = Context(..context, next_register: start + 4 + names_count)
 
   let #(final, iterators) = case list.reverse(in) {
     [parser.Vararg(_) as final, ..rest] -> #(
@@ -911,11 +912,11 @@ fn for_in(
     })
 
   let iterators_instructions = list.reverse(iterators_instructions)
+  let iterators_count = list.length(iterators)
 
+  let diff = 4 - iterators_count
   let #(context, generated) = case final {
     option.Some(parser.Vararg(_)) -> {
-      let iterators_count = list.length(iterators)
-      let diff = 4 - iterators_count
       let generated = [
         Vararg(start + iterators_count, diff),
         ..iterators_instructions
@@ -924,10 +925,8 @@ fn for_in(
       #(context, generated)
     }
     option.Some(parser.Call(_, name, args)) -> {
-      let iterators_count = list.length(iterators)
-      let diff = 4 - iterators_count
       let #(context, call_instructions) =
-        call(name, args, start + diff, context)
+        call(name, args, start + iterators_count, context)
 
       let call_instructions =
         case call_instructions {
@@ -939,10 +938,7 @@ fn for_in(
 
       #(context, call_instructions)
     }
-    _ -> {
-      let iterators_count = list.length(iterators)
-      let diff = 4 - iterators_count
-
+    _ ->
       case diff {
         0 -> #(context, iterators_instructions)
         diff -> {
@@ -956,27 +952,22 @@ fn for_in(
           #(context, list.append(nils, iterators_instructions))
         }
       }
-    }
   }
 
   let #(context, body) = {
     use context <- enter_block(context)
-    list.fold(names, context, fn(context, name) {
+    list.index_fold(names, context, fn(context, name, i) {
       insert_variable_in_scope(
         context,
         context.next_scope - 1,
         name,
-        Local(context.next_register),
+        Local(start + 4 + i),
       )
-      |> advance
     })
     |> do_block(body.statements, _, [])
   }
 
-  let names_count = list.length(names)
-
   let generated = [TForLoop(start, names_count, body), ..generated]
-
   #(context, generated)
 }
 
@@ -1536,19 +1527,18 @@ fn call(
     )
     _ -> #(option.None, args)
   }
-  let args_count = list.length(args)
 
-  let context =
-    Context(..context, next_register: context.next_register + args_count)
+  let args_count = list.length(args)
+  let end = destination + args_count + 1
+  let context = case context.next_register >= end {
+    True -> context
+    False -> Context(..context, next_register: end)
+  }
   let #(context, args_instructions) = arguments(args, destination + 1, context)
   case final {
     option.Some(parser.Vararg(_)) -> {
       let generated =
-        [
-          Call(destination, -1, -1),
-          Vararg(destination + args_count + 1, -1),
-          ..args_instructions
-        ]
+        [Call(destination, -1, -1), Vararg(end, -1), ..args_instructions]
         |> list.append(function_instructions)
 
       #(advance(context), generated)
@@ -2141,6 +2131,29 @@ fn instruction_to_string(
         identation,
       )
     }
+    ForLoop(identifier, _condition, limit, step, body) -> {
+      let body =
+        list.fold(body, "", fn(acc, instruction) {
+          let #(instruction, _) =
+            instruction_to_string(instruction, identation + 1)
+
+          acc <> string.repeat("    ", identation + 1) <> instruction <> "\n"
+        })
+
+      #(
+        "for id: "
+          <> int.to_string(identifier)
+          <> ", limit: "
+          <> int.to_string(limit)
+          <> ", step: "
+          <> int.to_string(step)
+          <> " do\n"
+          <> body
+          <> string.repeat("    ", identation)
+          <> "end",
+        identation,
+      )
+    }
     TForLoop(_start, count, body) -> {
       let body =
         list.fold(body, "", fn(acc, instruction) {
@@ -2321,21 +2334,6 @@ fn instruction_to_string(
         <> ", "
         <> "right: "
         <> int.to_string(rhs),
-      identation,
-    )
-    ForTest(destination, lhs, rhs, by) -> #(
-      "FORTEST "
-        <> "to: "
-        <> int.to_string(destination)
-        <> ", "
-        <> "left: "
-        <> int.to_string(lhs)
-        <> ", "
-        <> "right: "
-        <> int.to_string(rhs)
-        <> ", "
-        <> "by: "
-        <> int.to_string(by),
       identation,
     )
     BwAnd(destination, lhs, rhs) -> #(

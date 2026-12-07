@@ -11,11 +11,10 @@ function main(...) --from line 1 to line 1
     MOVE to: 1, from: 3
     LOADCONSTANT in: 4, constant: 5
     LOADCONSTANT in: 5, constant: 1
-    loop
-        FORTEST to: 2, left: 1, right: 4, by: 5
+    for id: 1, limit: 4, step: 5 do
         GETGLOBAL to: 6, name: print
         MOVE to: 7, from: 1
         CALL function: 6, arg_count: 1, result_count: -1
         ADD to: 1, left: 1, right: 5
-    until has_truthy: 2
+    end
 end
