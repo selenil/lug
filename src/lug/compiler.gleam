@@ -554,7 +554,8 @@ fn assignment(
           case final {
             option.Some(parser.Vararg(_)) -> {
               let vararg_destination = context.next_register
-              let context = advance(context)
+              let context =
+                Context(..context, next_register: vararg_destination + diff)
               let generated = [Vararg(vararg_destination, diff), ..generated]
               let #(context, generated) =
                 list.index_fold(
@@ -574,7 +575,8 @@ fn assignment(
             }
             option.Some(parser.Call(_, name, args)) -> {
               let call_destination = context.next_register
-              let context = advance(context)
+              let context =
+                Context(..context, next_register: call_destination + diff)
               let #(context, call_instructions) =
                 call(name, args, call_destination, context)
               let call_instructions = case call_instructions {
@@ -1169,7 +1171,10 @@ fn return(
   context: Context,
 ) -> #(Context, List(Instruction)) {
   case values {
-    [] -> #(context, [Return(0, 0)])
+    [] -> #(context, [
+      Return(context.next_register, 1),
+      LoadConstant(context.next_register, Nil),
+    ])
     [parser.Vararg(_)] -> #(context, [
       Return(context.next_register, -1),
       Vararg(context.next_register, -1),
@@ -1206,20 +1211,27 @@ fn return(
       let result_count = list.length(values)
 
       let start = context.next_register
+      let context = Context(..context, next_register: start + result_count)
       let #(context, generated) =
         list.index_fold(values, #(context, []), fn(acc, value, i) {
           let #(context, instructions) = acc
           let target_register = start + i
 
-          let #(context, value_register, value_instructions) =
-            expression(value, context)
-
-          let generated = case target_register == value_register {
-            True -> value_instructions
-            False -> [
-              Move(target_register, value_register),
-              ..value_instructions
-            ]
+          // for calls and varargs expressions in the middle,
+          // use just one result/value from them
+          let #(context, generated) = case value {
+            parser.Vararg(_) -> #(context, [
+              Vararg(target_register, 1),
+            ])
+            parser.Call(_, name, args) ->
+              case call(name, args, target_register, context) {
+                #(context, [Call(_, _, _) as call, ..rest]) -> #(context, [
+                  Call(..call, result_count: 1),
+                  ..rest
+                ])
+                other -> other
+              }
+            _ -> expression_to(value, target_register, context)
           }
 
           #(context, list.append(generated, instructions))
@@ -1458,7 +1470,8 @@ fn closure(
         }
       })
 
-    do_block(body.statements, context, [])
+    scan_local_variables(context, body)
+    |> do_block(body.statements, _, [])
     |> pair.map_second(fn(body) {
       case has_vararg {
         True -> [VarargPrep(arg_count), ..body]
